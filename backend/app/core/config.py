@@ -92,10 +92,11 @@ class Settings(BaseSettings):
     rate_limit_sync_per_min: int = 60
     rate_limit_read_per_min: int = 30
 
-    # Adaptive Outbox Sweeper
+    # Adaptive Outbox Sweeper & Free-Tier Inline Fallback
     outbox_min_poll_seconds: float = 2.0
     outbox_max_poll_seconds: float = 120.0
     outbox_batch_size: int = 100
+    outbox_inline_processing: bool = False
 
     # LLM provider & token/cost controls (Step 6 — backend only, NEVER in APK)
     llm_provider: str = "openrouter"

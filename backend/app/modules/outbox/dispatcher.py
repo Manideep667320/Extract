@@ -3,6 +3,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -11,11 +12,23 @@ from app.core.config import get_settings
 from app.core.database import build_async_engine, get_session_factory, set_tenant_context
 from app.db.models import OutboxEvent
 from app.modules.outbox.celery_app import (
+    handle_process_ingested_message,
+    handle_recompute_provenance_after_delete,
     process_ingested_message,
     recompute_provenance_after_delete,
 )
 
 logger = logging.getLogger(__name__)
+_LOOP_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+def _get_inline_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _LOOP_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(2)
+        _LOOP_SEMAPHORES[loop] = sem
+    return sem
 
 EVENT_TASK_MAP = {
     "MESSAGE_INGESTED": process_ingested_message,
@@ -36,20 +49,118 @@ class CeleryOutboxPublisher:
         task.delay(str(event_id), str(user_id))
 
 
+async def process_events_inline(
+    user_id: UUID,
+    event_refs: list[tuple[UUID, str]],
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+) -> int:
+    """
+    Executes outbox events directly inside the API process's BackgroundTasks loop.
+    Used when OUTBOX_INLINE_PROCESSING=true (e.g., single-service Render free tier).
+    """
+    if not event_refs:
+        return 0
+    factory = session_factory or get_session_factory()
+    sem = _get_inline_semaphore()
+    completed = 0
+
+    async with sem:
+        for event_id, event_type in event_refs:
+            try:
+                async with factory() as session, session.begin():
+                    if event_type == "MESSAGE_INGESTED":
+                        result = await handle_process_ingested_message(session, event_id, user_id)
+                    elif event_type == "RECOMPUTE_PROVENANCE_AFTER_DELETE":
+                        result = await handle_recompute_provenance_after_delete(session, event_id, user_id)
+                    else:
+                        logger.warning("Unsupported inline outbox event_type: %s", event_type)
+                        continue
+                    if result in ("COMPLETED", "ALREADY_COMPLETED"):
+                        completed += 1
+            except Exception as exc:
+                logger.warning(
+                    "Inline outbox processing failed for event %s: %s",
+                    event_id,
+                    exc.__class__.__name__,
+                )
+                try:
+                    now = datetime.now(UTC)
+                    async with factory() as session, session.begin():
+                        await set_tenant_context(session, user_id)
+                        ev = (
+                            await session.execute(
+                                select(OutboxEvent).where(
+                                    OutboxEvent.id == event_id,
+                                    OutboxEvent.user_id == user_id,
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        if ev is not None and ev.status != "COMPLETED":
+                            ev.attempts += 1
+                            ev.last_error = exc.__class__.__name__
+                            ev.locked_until = None
+                            ev.updated_at = now
+                            if ev.attempts >= ev.max_attempts:
+                                ev.status = "DEAD_LETTER"
+                            else:
+                                backoff_seconds = min(600, 5 * (2 ** ev.attempts))
+                                ev.status = "PENDING"
+                                ev.available_at = now + timedelta(seconds=backoff_seconds)
+                except Exception as inner_exc:
+                    logger.warning("Failed recording inline outbox error: %s", inner_exc.__class__.__name__)
+    return completed
+
+
+async def drain_user_outbox_inline(
+    user_id: UUID,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    limit: int = 100,
+) -> int:
+    """
+    Catches up any PENDING or unclaimed DISPATCHED outbox events for a single user
+    when running without dedicated Celery workers.
+    """
+    factory = session_factory or get_session_factory()
+    now = datetime.now(UTC)
+    refs: list[tuple[UUID, str]] = []
+    async with factory() as session, session.begin():
+        await set_tenant_context(session, user_id)
+        stmt = (
+            select(OutboxEvent.id, OutboxEvent.event_type)
+            .where(
+                OutboxEvent.user_id == user_id,
+                OutboxEvent.status.in_(("PENDING", "DISPATCHED")),
+                or_(OutboxEvent.available_at <= now, OutboxEvent.available_at.is_(None)),
+            )
+            .order_by(OutboxEvent.created_at.asc())
+            .limit(limit)
+        )
+        refs = [(row[0], row[1]) for row in (await session.execute(stmt)).all()]
+    if not refs:
+        return 0
+    return await process_events_inline(user_id=user_id, event_refs=refs, session_factory=factory)
+
+
 async def dispatch_fast_path(
     user_id: UUID,
     event_refs: list[tuple[UUID, str]],
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     publisher: OutboxPublisher | None = None,
+    inline: bool | None = None,
 ) -> int:
     """
-    Best-effort immediate Redis dispatch after PostgreSQL commit.
-    If Redis is unreachable, events remain PENDING in outbox_events for the sweeper.
+    Best-effort immediate dispatch after PostgreSQL commit.
+    Routes to inline async processing when OUTBOX_INLINE_PROCESSING=true (free-tier mode),
+    or publishes to Redis/Celery otherwise.
     """
     if not event_refs:
         return 0
-    pub = publisher or CeleryOutboxPublisher()
     factory = session_factory or get_session_factory()
+    use_inline = inline if inline is not None else (publisher is None and get_settings().outbox_inline_processing)
+    if use_inline:
+        return await process_events_inline(user_id=user_id, event_refs=event_refs, session_factory=factory)
+
+    pub = publisher or CeleryOutboxPublisher()
     now = datetime.now(UTC)
     dispatched_ids: list[UUID] = []
 

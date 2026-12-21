@@ -1,10 +1,12 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.rate_limit import RateLimiter, get_rate_limiter
 from app.core.security import TenantContext, get_tenant_context
+from app.db.models import OutboxEvent
 from app.modules.knowledge import service
 from app.modules.knowledge.schemas import (
     FeedbackEntryResponse,
@@ -16,12 +18,14 @@ from app.modules.knowledge.schemas import (
     SavedListResponse,
     SaveItemRequest,
 )
+from app.modules.outbox.dispatcher import drain_user_outbox_inline
 
 router = APIRouter(prefix="/api/v1", tags=["knowledge"])
 
 
 @router.get("/knowledge/feed", response_model=KnowledgeFeedResponse)
 async def get_knowledge_feed(
+    background_tasks: BackgroundTasks,
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -38,6 +42,20 @@ async def get_knowledge_feed(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "INVALID_CURSOR", "message": "Invalid pagination cursor."},
         )
+
+    if settings.outbox_inline_processing:
+        has_backlog = (
+            await tenant.session.execute(
+                select(OutboxEvent.id)
+                .where(
+                    OutboxEvent.user_id == tenant.user.id,
+                    OutboxEvent.status.in_(("PENDING", "DISPATCHED")),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if has_backlog is not None:
+            background_tasks.add_task(drain_user_outbox_inline, tenant.user.id)
 
     items, next_cursor = await service.list_knowledge_feed(
         tenant.session,

@@ -9,7 +9,11 @@ from app.modules.outbox.celery_app import (
     handle_process_ingested_message,
     handle_recompute_provenance_after_delete,
 )
-from app.modules.outbox.dispatcher import dispatch_fast_path, sweep_outbox_once
+from app.modules.outbox.dispatcher import (
+    dispatch_fast_path,
+    drain_user_outbox_inline,
+    sweep_outbox_once,
+)
 
 
 class FailingPublisher:
@@ -168,3 +172,90 @@ async def test_outbox_redis_down_recovery_dlq_and_idempotent_tasks(db_session_fa
     async with db_session_factory() as s:
         assert (await s.execute(select(KnowledgeItem).where(KnowledgeItem.id == orphan_id))).scalar_one_or_none() is None
         assert (await s.execute(select(KnowledgeItem).where(KnowledgeItem.id == supported_id))).scalar_one_or_none() is not None
+
+
+async def test_inline_outbox_dispatch_and_backlog_drain(db_session_factory):
+    now = datetime.now(UTC)
+    async with db_session_factory() as s, s.begin():
+        user = User(firebase_uid="uid-inline", status="ACTIVE")
+        s.add(user)
+        await s.flush()
+        src = Source(
+            user_id=user.id,
+            client_source_id=uuid4(),
+            platform="WHATSAPP",
+            display_name="Internships",
+            normalized_name="internships",
+        )
+        s.add(src)
+        await s.flush()
+        m1 = Message(
+            user_id=user.id,
+            source_id=src.id,
+            client_message_id=uuid4(),
+            sender_name="Coord",
+            message_text="Software Engineering Intern at AcmeLabs stipend 30,000/month apply https://acmelabs.dev/intern",
+            normalized_text="Software Engineering Intern at AcmeLabs stipend 30,000/month apply https://acmelabs.dev/intern",
+            source_type="NOTIFICATION",
+            message_timestamp=now,
+            captured_at=now,
+            client_fingerprint=_fp("inline-1"),
+            minute_bucket_hash=_fp("inline-mb-1"),
+        )
+        m2 = Message(
+            user_id=user.id,
+            source_id=src.id,
+            client_message_id=uuid4(),
+            sender_name="Coord",
+            message_text="Hackathon 2026 registration open at https://hack.dev/apply prize pool 1,00,000",
+            normalized_text="Hackathon 2026 registration open at https://hack.dev/apply prize pool 1,00,000",
+            source_type="NOTIFICATION",
+            message_timestamp=now,
+            captured_at=now,
+            client_fingerprint=_fp("inline-2"),
+            minute_bucket_hash=_fp("inline-mb-2"),
+        )
+        s.add_all([m1, m2])
+        await s.flush()
+        ev1 = OutboxEvent(
+            user_id=user.id,
+            aggregate_type="message",
+            aggregate_id=m1.id,
+            event_type="MESSAGE_INGESTED",
+            idempotency_key=f"msg_ingest:{m1.id}",
+            payload={"message_id": str(m1.id)},
+            status="PENDING",
+        )
+        ev2 = OutboxEvent(
+            user_id=user.id,
+            aggregate_type="message",
+            aggregate_id=m2.id,
+            event_type="MESSAGE_INGESTED",
+            idempotency_key=f"msg_ingest:{m2.id}",
+            payload={"message_id": str(m2.id)},
+            status="DISPATCHED",
+        )
+        s.add_all([ev1, ev2])
+        await s.flush()
+        user_id, ev1_id, ev2_id = user.id, ev1.id, ev2.id
+
+    # Inline fast-path processes ev1 directly without Redis/Celery
+    completed = await dispatch_fast_path(
+        user_id=user_id,
+        event_refs=[(ev1_id, "MESSAGE_INGESTED")],
+        session_factory=db_session_factory,
+        inline=True,
+    )
+    assert completed == 1
+
+    # Drain picks up ev2 (even if previously left DISPATCHED by a missing worker)
+    drained = await drain_user_outbox_inline(user_id=user_id, session_factory=db_session_factory)
+    assert drained == 1
+
+    async with db_session_factory() as s:
+        e1 = (await s.execute(select(OutboxEvent).where(OutboxEvent.id == ev1_id))).scalar_one()
+        e2 = (await s.execute(select(OutboxEvent).where(OutboxEvent.id == ev2_id))).scalar_one()
+        assert e1.status == "COMPLETED"
+        assert e2.status == "COMPLETED"
+        items = (await s.execute(select(KnowledgeItem).where(KnowledgeItem.user_id == user_id))).scalars().all()
+        assert len(items) == 2
