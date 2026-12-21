@@ -52,6 +52,7 @@ class SearchViewModel @Inject constructor(
     private val statusFlow = MutableStateFlow("ALL")
     private val dueFlow = MutableStateFlow(false)
     private val includeMsgFlow = MutableStateFlow(true)
+    private val refreshTickFlow = MutableStateFlow(0)
 
     init {
         viewModelScope.launch {
@@ -64,12 +65,17 @@ class SearchViewModel @Inject constructor(
             ) { q, cat, st, due, incMsg ->
                 SearchParams(q.trim(), cat, st, due, incMsg)
             }
+                .combine(refreshTickFlow) { params, tick -> params to tick }
                 .debounce(220)
                 .distinctUntilChanged()
-                .collectLatest { params ->
+                .collectLatest { (params, _) ->
                     executeSearch(params)
                 }
         }
+    }
+
+    fun refreshNow() {
+        refreshTickFlow.value += 1
     }
 
     private suspend fun executeSearch(params: SearchParams) {

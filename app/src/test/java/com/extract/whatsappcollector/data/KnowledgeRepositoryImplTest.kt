@@ -340,6 +340,40 @@ class KnowledgeRepositoryImplTest {
         assertEquals(listOf("ki-hack"), reminderScheduler.cancelledIds)
     }
 
+    @Test
+    fun search_supportsMultiWordTokens_deadlineFilter_and_remoteEmptyLocalFallback() = runBlocking {
+        // Remote search succeeds with empty results while local captured messages match
+        db.messageDao().insertMessage(
+            MessageEntity(
+                sourceId = "src-1",
+                groupName = "CSE Placements",
+                senderName = "Coordinator",
+                messageText = "Android Intern at AcmeCorp Bengaluru stipend ₹25,000/month. Apply at https://acme.jobs/android",
+                normalizedText = "Android Intern at AcmeCorp Bengaluru stipend ₹25,000/month. Apply at https://acme.jobs/android",
+                timestamp = System.currentTimeMillis(),
+                capturedAt = System.currentTimeMillis(),
+                notificationKey = "k-acme",
+                fingerprint = "fp-acme"
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"items": [], "matching_messages": [], "next_cursor": null}"""
+            )
+        )
+
+        val multiWordRes = repo.search(query = "AcmeCorp stipend", includeMessages = true)
+        assertEquals(1, multiWordRes.items.size)
+        assertEquals(1, multiWordRes.matchingMessages.size)
+        assertFalse(multiWordRes.isOfflineFallback)
+
+        // When offline, deadlineWithinDays must filter out items without upcoming deadlines
+        authProvider.token = null
+        val dueSoonRes = repo.search(query = "AcmeCorp", deadlineWithinDays = 7, includeMessages = false)
+        assertTrue(dueSoonRes.isOfflineFallback)
+        assertEquals(0, dueSoonRes.items.size)
+    }
+
     private class FakeAuthProvider(var token: String?) : AuthTokenProvider {
         private val _state = MutableStateFlow<AuthState>(AuthState.SignedOut)
         override val authState: StateFlow<AuthState> = _state.asStateFlow()

@@ -141,10 +141,12 @@ class KnowledgeRepositoryImpl(
         deadlineWithinDays: Int?,
         includeMessages: Boolean
     ): SearchCorpusResult = withContext(dispatchers.io) {
+        val trimmedQuery = query.trim()
+        var remoteSucceededEmpty = false
         if (canQueryRemote()) {
             try {
                 val resp = apiService.searchKnowledge(
-                    query = query.takeIf { it.isNotBlank() },
+                    query = trimmedQuery.takeIf { it.isNotBlank() },
                     category = category?.takeIf { it != "ALL" },
                     status = status?.takeIf { it != "ALL" },
                     sourceId = sourceId,
@@ -160,7 +162,9 @@ class KnowledgeRepositoryImpl(
                             existingHistory = existing?.updateHistory.orEmpty()
                         )
                     }
-                    knowledgeItemDao.upsertAll(mappedItems.map { KnowledgeItemEntity.fromDomain(it) })
+                    if (mappedItems.isNotEmpty()) {
+                        knowledgeItemDao.upsertAll(mappedItems.map { KnowledgeItemEntity.fromDomain(it) })
+                    }
                     val snippets = body.matchingMessages.map { s ->
                         MatchingMessageSnippet(
                             messageId = s.messageId,
@@ -171,35 +175,55 @@ class KnowledgeRepositoryImpl(
                             messageTimestamp = parseIsoMillis(s.messageTimestamp) ?: 0L
                         )
                     }
-                    return@withContext SearchCorpusResult(
-                        items = mappedItems,
-                        matchingMessages = snippets,
-                        isOfflineFallback = false
-                    )
+                    if (mappedItems.isNotEmpty() || snippets.isNotEmpty()) {
+                        return@withContext SearchCorpusResult(
+                            items = mappedItems,
+                            matchingMessages = snippets,
+                            isOfflineFallback = false
+                        )
+                    }
+                    // Remote has zero records for this query (e.g., pending local sync/extraction);
+                    // check local corpus before showing empty results.
+                    remoteSucceededEmpty = true
                 }
             } catch (_: Exception) {
-                // Fall back seamlessly to local Room FTS/LIKE search
+                // Fall back seamlessly to local Room search
             }
         }
 
         refreshLocalPreviewsFromMessages()
-        val cachedMatches = if (query.isBlank()) {
-            knowledgeItemDao.getAllItems().first()
+        val allCached = knowledgeItemDao.getAllItems().first().map { it.toDomain() }
+        val hasRemoteCached = allCached.any { !it.isLocalFallback }
+        val visiblePool = if (hasRemoteCached) {
+            allCached.filter { !it.isLocalFallback }
         } else {
-            knowledgeItemDao.searchLocal(query)
-        }.map { it.toDomain() }
-            .filter { item ->
-                (category.isNullOrBlank() || category == "ALL" || item.category == category) &&
-                    (status.isNullOrBlank() || status == "ALL" || item.status == status)
-            }
+            allCached
+        }
 
-        val msgSnippets = if (includeMessages && query.isNotBlank()) {
+        val tokens = trimmedQuery.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val nowMillis = System.currentTimeMillis()
+        val deadlineUpperMillis = deadlineWithinDays?.let { nowMillis + it.toLong() * 86_400_000L }
+
+        val cachedMatches = visiblePool.filter { item ->
+            val catOk = category.isNullOrBlank() || category == "ALL" || item.category == category
+            val statusOk = status.isNullOrBlank() || status == "ALL" || item.status == status
+            val dueOk = deadlineUpperMillis == null || (
+                item.deadlineAt != null && item.deadlineAt in nowMillis..deadlineUpperMillis
+                )
+            val queryOk = tokens.isEmpty() || tokens.all { token -> itemMatchesToken(item, token) }
+            catOk && statusOk && dueOk && queryOk
+        }
+
+        val msgSnippets = if (includeMessages && tokens.isNotEmpty()) {
             messageDao.getAllMessages().first()
-                .filter {
-                    it.messageText.contains(query, ignoreCase = true) ||
-                        it.groupName.contains(query, ignoreCase = true)
+                .filter { msg ->
+                    tokens.all { token ->
+                        msg.messageText.contains(token, ignoreCase = true) ||
+                            msg.groupName.contains(token, ignoreCase = true) ||
+                            msg.senderName.contains(token, ignoreCase = true)
+                    }
                 }
-                .take(10)
+                .take(15)
                 .map { m ->
                     MatchingMessageSnippet(
                         messageId = m.clientMessageId,
@@ -217,8 +241,20 @@ class KnowledgeRepositoryImpl(
         SearchCorpusResult(
             items = cachedMatches,
             matchingMessages = msgSnippets,
-            isOfflineFallback = true
+            isOfflineFallback = !remoteSucceededEmpty
         )
+    }
+
+    private fun itemMatchesToken(item: KnowledgeItem, token: String): Boolean {
+        return item.title.contains(token, ignoreCase = true) ||
+            item.summary.contains(token, ignoreCase = true) ||
+            (item.organization?.contains(token, ignoreCase = true) == true) ||
+            (item.location?.contains(token, ignoreCase = true) == true) ||
+            (item.subcategory?.contains(token, ignoreCase = true) == true) ||
+            item.category.contains(token, ignoreCase = true) ||
+            (item.url?.contains(token, ignoreCase = true) == true) ||
+            item.sourceNames.any { it.contains(token, ignoreCase = true) } ||
+            item.categoryAttributes.values.any { it.contains(token, ignoreCase = true) }
     }
 
     override suspend fun getDetail(itemId: String): Result<KnowledgeItem> = withContext(dispatchers.io) {

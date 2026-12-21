@@ -23,6 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
@@ -94,30 +100,36 @@ fun SearchScreen(
         if (isBrowsing && state.items.size >= 3) state.items.take(6) else emptyList()
     }
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 24.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        item(key = "header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 14.dp)
-            ) {
-                Text(
-                    text = "Search",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                SearchInputBar(
-                    query = state.query,
-                    onQueryChanged = { viewModel.onQueryChanged(it) }
-                )
-            }
+        // Pinned header + SearchInputBar outside LazyColumn so keyboard & cursor stay focused while typing
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp)
+        ) {
+            Text(
+                text = "Search",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            SearchInputBar(
+                query = state.query,
+                onQueryChanged = { viewModel.onQueryChanged(it) },
+                onSubmitSearch = { viewModel.refreshNow() }
+            )
         }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 24.dp)
+        ) {
 
         if (isBrowsing) {
             item(key = "topic_discovery") {
@@ -244,19 +256,25 @@ fun SearchScreen(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 private fun SearchInputBar(
     query: String,
-    onQueryChanged: (String) -> Unit
+    onQueryChanged: (String) -> Unit,
+    onSubmitSearch: () -> Unit
 ) {
     val semantic = LocalExtractColors.current
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp),
+            .height(48.dp)
+            .clickable { focusRequester.requestFocus() },
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.hairlineBorder)
@@ -291,11 +309,20 @@ private fun SearchInputBar(
                     value = query,
                     onValueChange = onQueryChanged,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            onSubmitSearch()
+                            focusManager.clearFocus()
+                        }
+                    ),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
                 )
             }
             if (query.isNotEmpty()) {

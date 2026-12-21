@@ -248,18 +248,27 @@ async def search_knowledge(
     is_postgres = bind is not None and bind.dialect.name == "postgresql"
 
     if cleaned_q:
+        tokens = [t for t in cleaned_q.split() if t]
         if is_postgres:
-            like_pat = f"%{cleaned_q}%"
+            token_clauses = [
+                or_(
+                    KnowledgeItem.title.ilike(f"%{token}%"),
+                    KnowledgeItem.summary.ilike(f"%{token}%"),
+                    KnowledgeItem.organization.ilike(f"%{token}%"),
+                    KnowledgeItem.location.ilike(f"%{token}%"),
+                    KnowledgeItem.category.ilike(f"%{token}%"),
+                    KnowledgeItem.subcategory.ilike(f"%{token}%"),
+                )
+                for token in tokens
+            ]
             stmt = stmt.where(
                 or_(
                     text("knowledge_items.search_tsv @@ plainto_tsquery('english', :fts_q)"),
-                    KnowledgeItem.title.ilike(like_pat),
-                    KnowledgeItem.organization.ilike(like_pat),
-                    KnowledgeItem.summary.ilike(like_pat),
+                    and_(*token_clauses),
                 )
             ).params(fts_q=cleaned_q)
         else:
-            for token in [t for t in cleaned_q.split() if t]:
+            for token in tokens:
                 like_pat = f"%{token}%"
                 stmt = stmt.where(
                     or_(
