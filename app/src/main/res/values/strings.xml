@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Extract</string>
+    <string name="notification_service_label">Extract Notification Listener</string>
+</resources>
