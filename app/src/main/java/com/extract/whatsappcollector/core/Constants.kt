@@ -21,8 +21,8 @@ object Constants {
     const val DELETION_SCOPE_SOURCE = "SOURCE"
     const val DELETION_SCOPE_WIPE_ALL = "WIPE_ALL"
 
-    // Default Emulator Backend URL (overridable in SyncPreferences)
-    const val DEFAULT_BACKEND_BASE_URL = "http://10.0.2.2:8000/"
+    // Default Cloud Backend URL (overridable in SyncPreferences)
+    const val DEFAULT_BACKEND_BASE_URL = "https://extract-5iz7.onrender.com/"
 
     // Diagnostic Event Types
     const val EVENT_MESSAGE_CAPTURED = "MESSAGE_CAPTURED"

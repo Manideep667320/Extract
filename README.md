@@ -152,9 +152,9 @@ Android does not allow third-party apps to read WhatsApp's private local databas
 ### Android App
 
 1. **Prerequisites:** Android Studio (SDK 26–34, `compileSdk = 34`), Java 17+, and `app/google-services.json` (matching `applicationId = "com.company.extract"` when enabling Firebase Auth; debug builds still compile cleanly in `AuthState.NotConfigured` mode without it).
-2. **Backend URL during local testing:**
-   - Emulator: defaults to `http://10.0.2.2:8000/`.
-   - Physical phone over USB: run `adb reverse tcp:8000 tcp:8000` and select `USB (127.0.0.1)` under **Profile → Cloud Sync → Developer & server settings** (release builds require an `https://` endpoint).
+2. **Backend URL configuration:**
+   - Default (cloud): `https://extract-5iz7.onrender.com/` (`Constants.DEFAULT_BACKEND_BASE_URL`).
+   - Local testing overrides under **Profile → Cloud Sync → Developer & server settings**: tap `Emulator` (`http://10.0.2.2:8000/`) or `USB Local` (`http://127.0.0.1:8000/` with `adb reverse tcp:8000 tcp:8000`), or `Cloud` to switch back.
 3. **Run unit tests, lint, and debug APK build:**
    ```powershell
    .\gradlew.bat testDebugUnitTest lintDebug assembleDebug --console=plain

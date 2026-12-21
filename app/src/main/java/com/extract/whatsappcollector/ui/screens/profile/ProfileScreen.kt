@@ -30,11 +30,9 @@ import com.extract.whatsappcollector.ui.components.AuthEntryCard
 import com.extract.whatsappcollector.ui.screens.diagnostics.DiagnosticsScreen
 import com.extract.whatsappcollector.ui.screens.diagnostics.DiagnosticsUiState
 import com.extract.whatsappcollector.ui.screens.diagnostics.DiagnosticsViewModel
-import com.extract.whatsappcollector.ui.theme.AccentAmber
 import com.extract.whatsappcollector.ui.theme.AccentRed
 import com.extract.whatsappcollector.ui.theme.LocalExtractColors
 import com.extract.whatsappcollector.ui.theme.WhatsAppBlue
-import com.extract.whatsappcollector.ui.theme.WhatsAppGreenLight
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,7 +53,6 @@ fun ProfileScreen(
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showAuthSheet by remember { mutableStateOf(false) }
-    var showAdvancedSync by remember { mutableStateOf(false) }
 
     val postNotifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -209,14 +206,11 @@ fun ProfileScreen(
                 }
             }
 
-            // 3. Clean Cloud Sync Card (with collapsed Advanced / Server Settings)
+            // 3. Clean Cloud Sync Card
             item {
                 UserFriendlyCloudSyncCard(
                     state = state,
-                    showAdvanced = showAdvancedSync,
-                    onToggleAdvanced = { showAdvancedSync = !showAdvancedSync },
                     onToggleCloudSync = { diagnosticsViewModel.setCloudSyncEnabled(it) },
-                    onSaveBackendUrl = { diagnosticsViewModel.saveBackendBaseUrl(it) },
                     onSyncNow = { diagnosticsViewModel.syncNow() }
                 )
             }
@@ -698,14 +692,10 @@ private fun PermissionStatusRow(
 @Composable
 private fun UserFriendlyCloudSyncCard(
     state: DiagnosticsUiState,
-    showAdvanced: Boolean,
-    onToggleAdvanced: () -> Unit,
     onToggleCloudSync: (Boolean) -> Unit,
-    onSaveBackendUrl: (String) -> Unit,
     onSyncNow: () -> Unit
 ) {
     val semantic = LocalExtractColors.current
-    var urlInput by remember(state.backendBaseUrl) { mutableStateOf(state.backendBaseUrl) }
     val dateFormatter = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
 
     Surface(
@@ -812,123 +802,6 @@ private fun UserFriendlyCloudSyncCard(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleAdvanced)
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Developer & server settings",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Icon(
-                    imageVector = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (showAdvanced) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SyncMiniBadge("Pending", state.pendingSyncCount, semantic.warningBg, semantic.warningInk, Modifier.weight(1f))
-                    SyncMiniBadge("Synced", state.syncedCount, semantic.verifiedBg, semantic.verifiedInk, Modifier.weight(1f))
-                    SyncMiniBadge("Failed", state.failedSyncCount, semantic.urgentBg, semantic.urgentInk, Modifier.weight(1f))
-                    SyncMiniBadge("Deletes", state.pendingDeletionCount, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, Modifier.weight(1f))
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        label = { Text("Server Base URL") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = { onSaveBackendUrl(urlInput) },
-                        enabled = urlInput.isNotBlank() && urlInput.trim() != state.backendBaseUrl
-                    ) {
-                        Text("Save")
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val usbUrl = "http://127.0.0.1:8000/"
-                            urlInput = usbUrl
-                            onSaveBackendUrl(usbUrl)
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("USB (127.0.0.1)", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val emuUrl = "http://10.0.2.2:8000/"
-                            urlInput = emuUrl
-                            onSaveBackendUrl(emuUrl)
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Emulator (10.0.2.2)", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                if (state.backendBaseUrl.contains("://10.0.2.2")) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "10.0.2.2 only works on emulators. On a real phone, tap USB (127.0.0.1) and run: adb reverse tcp:8000 tcp:8000",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AccentAmber
-                    )
-                }
-            }
         }
-    }
-}
-
-@Composable
-private fun SyncMiniBadge(
-    label: String,
-    count: Int,
-    bgColor: Color,
-    inkColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(bgColor)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = inkColor
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = inkColor.copy(alpha = 0.85f)
-        )
     }
 }

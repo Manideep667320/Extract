@@ -114,8 +114,8 @@ object AppModule {
         authTokenProvider: AuthTokenProvider
     ): OkHttpClient {
         return OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(DynamicBaseUrlInterceptor(syncPreferences))
             .addInterceptor(AuthHeaderInterceptor(syncPreferences, authTokenProvider))

@@ -38,8 +38,15 @@ class SharedPrefsSyncPreferences(context: Context) : SyncPreferences {
             deviceId = UUID.randomUUID().toString()
             prefs.edit().putString(KEY_DEVICE_ID, deviceId).apply()
         }
-        val baseUrl = prefs.getString(KEY_BASE_URL, Constants.DEFAULT_BACKEND_BASE_URL)
+        var baseUrl = prefs.getString(KEY_BASE_URL, Constants.DEFAULT_BACKEND_BASE_URL)
             ?.takeIf { it.isNotBlank() } ?: Constants.DEFAULT_BACKEND_BASE_URL
+        if (!prefs.getBoolean(KEY_MIGRATED_CLOUD_DEFAULT, false)) {
+            if (baseUrl == LEGACY_EMULATOR_URL) {
+                baseUrl = Constants.DEFAULT_BACKEND_BASE_URL
+                prefs.edit().putString(KEY_BASE_URL, baseUrl).apply()
+            }
+            prefs.edit().putBoolean(KEY_MIGRATED_CLOUD_DEFAULT, true).apply()
+        }
         return SyncSettingsState(
             clientDeviceId = deviceId,
             backendBaseUrl = normalizeBaseUrl(baseUrl),
@@ -87,6 +94,8 @@ class SharedPrefsSyncPreferences(context: Context) : SyncPreferences {
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_LAST_SYNC_TS = "last_sync_timestamp"
         private const val KEY_LAST_SYNC_SUMMARY = "last_sync_summary"
+        private const val KEY_MIGRATED_CLOUD_DEFAULT = "migrated_cloud_default_v1"
+        private const val LEGACY_EMULATOR_URL = "http://10.0.2.2:8000/"
 
         fun normalizeBaseUrl(raw: String): String {
             val trimmed = raw.trim()

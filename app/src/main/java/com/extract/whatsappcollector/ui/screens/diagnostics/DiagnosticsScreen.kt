@@ -706,17 +706,29 @@ fun CloudSyncCard(
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                OutlinedButton(
+                    onClick = {
+                        val cloudUrl = Constants.DEFAULT_BACKEND_BASE_URL
+                        urlInput = cloudUrl
+                        onSaveBackendUrl(cloudUrl)
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cloud", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                }
                 OutlinedButton(
                     onClick = {
                         val usbUrl = "http://127.0.0.1:8000/"
                         urlInput = usbUrl
                         onSaveBackendUrl(usbUrl)
                     },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("USB (127.0.0.1)", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                    Text("USB Local", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                 }
                 OutlinedButton(
                     onClick = {
@@ -724,15 +736,16 @@ fun CloudSyncCard(
                         urlInput = emuUrl
                         onSaveBackendUrl(emuUrl)
                     },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Emulator (10.0.2.2)", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                    Text("Emulator", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (state.backendBaseUrl.contains("://10.0.2.2")) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "10.0.2.2 only works on emulators. On a real phone, tap USB (127.0.0.1) and run: adb reverse tcp:8000 tcp:8000",
+                    text = "10.0.2.2 only works on emulators. On a real phone, tap Cloud (or USB Local + adb reverse tcp:8000 tcp:8000)",
                     style = MaterialTheme.typography.labelSmall,
                     color = AccentAmber
                 )
